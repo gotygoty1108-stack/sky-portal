@@ -388,6 +388,7 @@ export function AdminSettingsView({
                 <tr className="text-slate-600 border-b-2 border-slate-300">
                   <th className="text-left py-2">項目名 / 説明</th>
                   <th className="text-right py-2 w-28">単価（円）</th>
+                  <th className="text-right py-2 w-28">原価（円）</th>
                   {draft.tiers.map((t) => (
                     <th key={t.id} className="text-right py-2 w-28">
                       {t.label}
@@ -410,6 +411,9 @@ export function AdminSettingsView({
                     </td>
                     <td className="py-2 px-1">
                       <input type="number" min={0} className={`${cell} text-right`} value={it.unitPrice} onChange={(e) => setItem(i, { unitPrice: Math.max(0, Number(e.target.value) || 0) })} />
+                    </td>
+                    <td className="py-2 px-1">
+                      <input type="number" min={0} className={`${cell} text-right`} value={it.cost ?? ""} placeholder="0" onChange={(e) => setItem(i, { cost: Math.max(0, Number(e.target.value) || 0) })} />
                     </td>
                     {draft.tiers.map((t) => (
                       <td key={t.id} className="py-2 px-1">

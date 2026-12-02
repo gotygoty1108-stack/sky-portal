@@ -70,6 +70,8 @@ export type PriceItem = {
   tierPrices?: Record<string, number>;
   /** Position group in estimates; missing = derived from `group`. */
   sortGroup?: SortGroup;
+  /** Internal base cost per unit (admin only; never sent to sales). */
+  cost?: number;
 };
 
 export const SORT_GROUP_LABEL = { plan: "プラン", staff: "人件費", surcharge: "加算", option: "オプション" } as const;
@@ -191,7 +193,23 @@ export type ContractData = {
   deliverables: string;
   terms: string;
   notes: string;
+  /** Operations details sent to the parent system when the contract is confirmed. */
+  reserveDate?: string;
+  latitude?: string;
+  longitude?: string;
+  aircraft?: string;
+  training7h?: boolean;
+  minSkillRank?: string;
 };
+
+/** Σ cost × qty over catalog lines (tax excluded). */
+export function linesCost(lines: Line[], config: EstimateConfig): number {
+  const catalog = new Map(config.priceItems.map((i) => [i.id, i]));
+  return lines.reduce((s, l) => {
+    const item = !l.discount && l.itemId ? catalog.get(l.itemId) : undefined;
+    return item ? s + Math.round((item.cost || 0) * l.qty) : s;
+  }, 0);
+}
 
 const opt = (id: string, label: string, verdict: Verdict, extra: Partial<FlowOption> = {}): FlowOption => ({
   id,

@@ -10,7 +10,13 @@ export type User = {
   team: string;
   /** Logged in with a temporary password; must register a password before using the app. */
   mustSetPassword?: boolean;
+  /** Signed in through the parent system (SSO). SSO sales only see customers they own. */
+  sso?: boolean;
+  /** Per-user price limits from the parent system (percent, positive numbers). */
+  limits?: UserLimits;
 };
+
+export type UserLimits = { discountPct: number; markupPct: number; incentiveRate: number };
 
 export type Account = { id: string; name: string; role: number; team: string; pending: boolean; updatedAt: string };
 
@@ -111,6 +117,8 @@ export type Contract = {
   createdAt: string;
   updatedAt: string;
   confirmedAt: string;
+  /** Flight plan id returned by the parent system after the confirmation webhook. */
+  parentFlightPlanId: string;
 };
 
 export type ContractStatus = "draft" | "confirmed";
@@ -124,6 +132,8 @@ export type CustomerFields = {
   address: string;
   status: string;
   team: string;
+  /** Account id of the person who registered the customer. */
+  owner?: string;
 };
 
 export type CustomerBase = CustomerFields & {

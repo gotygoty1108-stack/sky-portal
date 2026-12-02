@@ -68,6 +68,9 @@ export function LoginView({ onLogin, loading, error }: { onLogin: (id: string, p
             ログイン
           </Button>
         </form>
+        <a href="/auth/sso/start" className="mt-4 block w-full text-center py-3 rounded-xl border border-blue-200 text-blue-700 font-bold hover:bg-blue-50">
+          多摩地区学生ドローン協会アカウントでログイン
+        </a>
       </Card>
     </div>
   );

@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { randomInt } from "crypto";
 import { backend, type Cell, type Row } from "./backend";
 import { getSettings, UserError, withLock } from "./portal";
-import { ROLE_ADMIN, ROLE_SALES, type Account, type User } from "@/lib/types";
+import { ROLE_ADMIN, ROLE_SALES, type Account, type User, type UserLimits } from "@/lib/types";
 
 const str = (v: Cell | undefined) => (v === undefined || v === null ? "" : String(v));
 const isHash = (v: string) => /^\$2[aby]\$/.test(v);
@@ -35,8 +35,80 @@ const sessionVersion = (stored: string) => stored.slice(-16);
 
 export type LoginResult = { user: User; v: string };
 
-function toUser(a: Account): User {
-  return { id: a.id, name: a.name, role: a.role, team: a.team, ...(a.pending ? { mustSetPassword: true } : {}) };
+function toUser(a: Account, r?: Row): User {
+  const limits = r ? parseLimits(str(r.permissions)) : null;
+  return {
+    id: a.id,
+    name: a.name,
+    role: a.role,
+    team: a.team,
+    ...(a.pending ? { mustSetPassword: true } : {}),
+    ...(r && str(r.source) === SSO ? { sso: true } : {}),
+    ...(limits ? { limits } : {}),
+  };
+}
+
+const SSO = "sso";
+
+function parseLimits(json: string): UserLimits | null {
+  try {
+    const p = JSON.parse(json);
+    const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    const down = n(p?.discount_limit_pct);
+    const up = n(p?.markup_limit_pct);
+    if (down === null || up === null) return null;
+    return { discountPct: Math.min(100, Math.abs(down)), markupPct: Math.min(1000, Math.abs(up)), incentiveRate: Math.max(0, Math.min(1, n(p?.incentive_rate) ?? 0)) };
+  } catch {
+    return null;
+  }
+}
+
+/** Incentive rate stored for an account (0 when unknown). */
+export async function incentiveRateOf(id: string): Promise<number> {
+  const { Accounts } = await backend().readMany(["Accounts"]);
+  const row = Accounts.rows.find((a) => str(a.id) === id);
+  return (row && parseLimits(str(row.permissions))?.incentiveRate) || 0;
+}
+
+export type SsoProfile = {
+  user: { user_id: string; name: string; nickname?: string; email?: string };
+  team: { team_id: string; team_name: string };
+  role: string;
+  permissions: Record<string, unknown>;
+};
+
+/** Just-in-time provisioning: creates or updates the account for a parent-system member and fixes its team. */
+export async function ssoLogin(p: SsoProfile, teamName: string): Promise<LoginResult> {
+  const id = String(p.user.user_id || "").trim().slice(0, 50);
+  if (!/^[A-Za-z0-9_-]{2,50}$/.test(id)) throw new UserError("親システムの会員IDが正しくありません。");
+  const name = String(p.user.name || p.user.nickname || id).trim().slice(0, 50);
+  const role = p.role === "admin" ? ROLE_ADMIN : ROLE_SALES;
+  const values = {
+    name,
+    team: teamName,
+    role,
+    email: String(p.user.email || "").slice(0, 200),
+    nickname: String(p.user.nickname || "").slice(0, 50),
+    source: SSO,
+    permissions: JSON.stringify(p.permissions || {}).slice(0, 2000),
+  };
+  const unusable = await hash(tempPassword() + tempPassword());
+  return withLock(async () => {
+    const { Accounts } = await backend().readMany(["Accounts"]);
+    const row = Accounts.rows.find((a) => str(a.id) === id);
+    const now = nowString();
+    if (row && str(row.source) !== SSO) throw new UserError(`ID「${id}」は既存のアカウントで使われています。管理者に連絡してください。`);
+    let stored = row ? str(row.password) : "";
+    if (row && isHash(stored)) {
+      await backend().updateCells("Accounts", row._row, { ...values, updatedAt: now });
+    } else {
+      stored = unusable;
+      if (row) await backend().updateCells("Accounts", row._row, { ...values, password: stored, status: "active", updatedAt: now });
+      else await backend().append("Accounts", { id, password: stored, status: "active", updatedAt: now, ...values });
+    }
+    const fresh = { ...(row || {}), id, ...values, password: stored, status: "active", _row: row?._row ?? 0 } as Row;
+    return { user: toUser(toAccount(fresh), fresh), v: sessionVersion(stored) };
+  });
 }
 
 /** Returns the current user for a session, or null if the account is gone or its password changed since login. */
@@ -45,7 +117,7 @@ export async function refreshUser(id: string, v: string): Promise<User | null> {
   const row = Accounts.rows.find((a) => str(a.id) === id);
   const stored = row ? str(row.password) : "";
   if (!row || !isHash(stored) || sessionVersion(stored) !== v) return null;
-  return toUser(toAccount(row));
+  return toUser(toAccount(row), row);
 }
 
 /** Verifies the password; plain-text passwords from older sheets are upgraded to a hash on first login. */
@@ -57,7 +129,7 @@ export async function login(userId: string, password: string): Promise<LoginResu
   if (!stored) return null;
   if (isHash(stored)) {
     if (!(await bcrypt.compare(password, stored))) return null;
-    return { user: toUser(toAccount(row)), v: sessionVersion(stored) };
+    return { user: toUser(toAccount(row), row), v: sessionVersion(stored) };
   }
   if (stored !== password) return null;
   const hashed = await hash(password);
@@ -66,7 +138,7 @@ export async function login(userId: string, password: string): Promise<LoginResu
     const fresh = (await backend().readMany(["Accounts"])).Accounts.rows.find((a) => str(a.id) === userId);
     if (!fresh || str(fresh.password) !== stored) return null;
     await backend().updateCells("Accounts", fresh._row, { password: hashed, updatedAt: nowString() });
-    return { user: toUser(toAccount(fresh)), v: sessionVersion(hashed) };
+    return { user: toUser(toAccount(fresh), fresh), v: sessionVersion(hashed) };
   });
 }
 
@@ -162,6 +234,6 @@ export async function setOwnPassword(user: User, password: unknown): Promise<Log
     if (str(row.status) !== TEMP) throw new UserError("パスワードはすでに登録済みです。");
     await backend().updateCells("Accounts", row._row, { password: hashed, status: "active", updatedAt: nowString() });
     const a = toAccount(row);
-    return { user: toUser({ ...a, pending: false }), v: sessionVersion(hashed) };
+    return { user: toUser({ ...a, pending: false }, row), v: sessionVersion(hashed) };
   });
 }

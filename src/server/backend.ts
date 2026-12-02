@@ -7,11 +7,11 @@ export type Row = Record<string, Cell> & { _row: number };
 export type Table = { headers: string[]; rows: Row[] };
 
 export const SHEET_HEADERS = {
-  Accounts: ["id", "password", "team", "name", "role", "status", "updatedAt"],
-  Customers: ["id", "name", "kana", "contactPerson", "email", "phone", "address", "status", "createdAt", "updatedAt", "team"],
+  Accounts: ["id", "password", "team", "name", "role", "status", "updatedAt", "email", "nickname", "source", "permissions"],
+  Customers: ["id", "name", "kana", "contactPerson", "email", "phone", "address", "status", "createdAt", "updatedAt", "team", "owner"],
   Records: ["id", "customerId", "date", "title", "content", "createdAt", "contractId", "data", "updatedAt"],
   Estimates: ["id", "customerId", "date", "title", "amount", "type", "details", "createdAt", "sourceId", "data", "updatedAt"],
-  Contracts: ["id", "customerId", "date", "title", "amount", "createdAt", "estimateId", "status", "data", "updatedAt", "confirmedAt"],
+  Contracts: ["id", "customerId", "date", "title", "amount", "createdAt", "estimateId", "status", "data", "updatedAt", "confirmedAt", "parentFlightPlanId"],
   Settings: ["key", "value", "updatedAt"],
   // Stored in the separate log spreadsheet (LOG_SPREADSHEET_ID).
   Logs: ["at", "userId", "userName", "action", "target", "detail", "result"],
