@@ -64,7 +64,7 @@ export async function confirmedPayload(contract: Contract, executor: User): Prom
       status_label: VERDICT_LABEL[ed.verdict || "ok"],
       flight_category: ed.flightCategory || 0,
       category_label: CATEGORY_LABEL[ed.flightCategory || 0] || "",
-      specific_flights: { did: /DID|人口集中/.test(text), night: /夜間/.test(text), bvlos: /目視外/.test(text) },
+      specific_flights: { did: /DID(?!外)|人口集中地区(?!外)/.test(text), night: /夜間/.test(text), bvlos: /目視外/.test(text) },
       access_control_required: /立入|管理/.test(text) || (ed.flightCategory || 0) >= 2,
       aircraft_model: data.aircraft || "",
     },
