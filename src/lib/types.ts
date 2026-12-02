@@ -14,14 +14,16 @@ export type User = {
   sso?: boolean;
   /** Per-user price limits from the parent system (percent, positive numbers). */
   limits?: UserLimits;
-  /** Association Owner (SSO): sees every customer of the team and approves high-risk flights. */
+  /** Association Owner / Admin (SSO): sees and edits every customer of the team. */
   lead?: boolean;
+  /** Association Owner (SSO): approves high-risk flights. */
+  approver?: boolean;
 };
 
 /** Portal admins and association members (SSO) may create 本見積・契約・業務請負記録. */
 export const canDoContracts = (u: Pick<User, "role" | "sso">) => u.role === ROLE_ADMIN || !!u.sso;
 /** Only the association Owner approves high-risk flights. */
-export const canApprove = (u: Pick<User, "sso" | "lead">) => !!u.sso && !!u.lead;
+export const canApprove = (u: Pick<User, "sso" | "approver">) => !!u.sso && !!u.approver;
 
 export type UserLimits = { discountPct: number; markupPct: number; incentiveRate: number };
 

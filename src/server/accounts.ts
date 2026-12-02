@@ -42,7 +42,8 @@ function toUser(a: Account, r?: Row): User {
     name: a.name,
     role: r && str(r.source) === SSO ? ROLE_SALES : a.role,
     team: a.team,
-    ...(r && str(r.source) === SSO && isLead(str(r.permissions)) ? { lead: true } : {}),
+    ...(r && str(r.source) === SSO && ssoFlag(str(r.permissions), "sky_lead") ? { lead: true } : {}),
+    ...(r && str(r.source) === SSO && ssoFlag(str(r.permissions), "sky_approver") ? { approver: true } : {}),
     ...(a.pending ? { mustSetPassword: true } : {}),
     ...(r && str(r.source) === SSO ? { sso: true } : {}),
     ...(limits ? { limits } : {}),
@@ -51,9 +52,9 @@ function toUser(a: Account, r?: Row): User {
 
 const SSO = "sso";
 
-function isLead(json: string): boolean {
+function ssoFlag(json: string, key: "sky_lead" | "sky_approver"): boolean {
   try {
-    return JSON.parse(json)?.sky_lead === true;
+    return JSON.parse(json)?.[key] === true;
   } catch {
     return false;
   }
@@ -100,7 +101,11 @@ export async function ssoLogin(p: SsoProfile, teamName: string): Promise<LoginRe
     email: String(p.user.email || "").slice(0, 200),
     nickname: String(p.user.nickname || "").slice(0, 50),
     source: SSO,
-    permissions: JSON.stringify({ ...(p.permissions || {}), sky_lead: p.role === "admin" }).slice(0, 2000),
+    permissions: JSON.stringify({
+      ...(p.permissions || {}),
+      sky_lead: p.role === "admin" || p.permissions?.association_role === "Admin",
+      sky_approver: p.role === "admin",
+    }).slice(0, 2000),
   };
   const unusable = await hash(tempPassword() + tempPassword());
   return withLock(async () => {
