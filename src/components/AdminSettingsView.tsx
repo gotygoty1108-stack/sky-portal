@@ -20,6 +20,7 @@ import {
   type PriceGroup,
   type PriceItem,
   type Verdict,
+  needsApproval,
 } from "@/lib/estimate";
 import { AccountsPanel } from "./AccountsPanel";
 import { PageHeader, textareaClass } from "./estimate-ui";
@@ -84,6 +85,10 @@ function OptionEditor({
                 </option>
               ))}
             </select>
+          </label>
+          <label className="text-xs text-slate-500 flex items-center gap-1">
+            <input type="checkbox" checked={needsApproval(option)} onChange={(e) => set({ requiresApproval: e.target.checked })} disabled={option.verdict === "ng"} />
+            Owner承認が必要（協会会員）
           </label>
           <label className="text-xs text-slate-500">
             カテゴリー判定

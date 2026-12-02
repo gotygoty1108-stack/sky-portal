@@ -3,7 +3,7 @@
 import { ArrowUpDown, ChevronRight, FileCheck, FileText, Inbox, MapPin, Phone, Plus, Search, User as UserIcon } from "lucide-react";
 import { useState } from "react";
 import { toTime } from "@/lib/format";
-import { CUSTOMER_STATUSES, ROLE_ADMIN, type Customer, type User } from "@/lib/types";
+import { canApprove, CUSTOMER_STATUSES, ROLE_ADMIN, type Customer, type User } from "@/lib/types";
 import { Badge, Button, Card, statusBadgeType } from "./ui";
 
 const SORTS = {
@@ -25,7 +25,9 @@ export function DashboardView({
   onSelectCustomer,
   onCreateCustomer,
   readOnly,
+  onOpenCustomerId,
 }: {
+  onOpenCustomerId?: (id: string) => void;
   user: User;
   customers: Customer[];
   onSelectCustomer: (c: Customer) => void;
@@ -40,8 +42,23 @@ export function DashboardView({
     .slice()
     .sort((a, b) => SORTS[sort].fn(a, b) || a.id.localeCompare(b.id, "ja", { numeric: true }));
 
+  const pending = canApprove(user) ? customers.flatMap((c) => c.estimates.filter((e) => e.data?.approval?.status === "requested").map((e) => ({ c, e }))) : [];
   return (
     <div className="space-y-6">
+      {pending.length > 0 && (
+        <Card className="p-4 border-amber-300 bg-amber-50">
+          <h3 className="font-bold text-amber-900 mb-2">承認待ち（{pending.length}件）</h3>
+          <ul className="space-y-1 text-sm">
+            {pending.map(({ c, e }) => (
+              <li key={e.id}>
+                <button className="text-left text-blue-700 hover:underline" onClick={() => onOpenCustomerId?.(c.id)}>
+                  {c.name}：{e.title}（{e.data.approval?.requestedBy}）
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h2 className="text-2xl font-bold text-slate-800">顧客データベース</h2>
