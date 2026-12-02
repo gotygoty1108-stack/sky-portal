@@ -124,7 +124,7 @@ export async function refreshUser(id: string, v: string): Promise<User | null> {
 export async function login(userId: string, password: string): Promise<LoginResult | null> {
   const { Accounts } = await backend().readMany(["Accounts"]);
   const row = Accounts.rows.find((a) => str(a.id) === userId);
-  if (!row) return null;
+  if (!row || str(row.source) === SSO) return null;
   const stored = str(row.password);
   if (!stored) return null;
   if (isHash(stored)) {
@@ -196,6 +196,7 @@ export async function updateAccount(input: Record<string, unknown>, admin: User)
     if (!row) throw new UserError("アカウントが見つかりません。");
     const team = await cleanTeam(input.team, str(row.team).trim());
     const newId = typeof input.newId === "string" && input.newId.trim() ? input.newId.trim() : id;
+    if (newId !== id && str(row.source) === SSO) throw new UserError("協会アカウント（SSO）のIDは変更できません。");
     if (newId !== id) {
       if (!/^[A-Za-z0-9_-]{2,30}$/.test(newId)) throw new UserError("IDは半角英数字・ハイフン・アンダーバーの2〜30文字で入力してください。");
       if (Accounts.rows.some((r) => str(r.id) === newId)) throw new UserError(`ID「${newId}」はすでに使われています。`);
@@ -214,6 +215,7 @@ export async function resetPassword(input: Record<string, unknown>): Promise<{ a
     const { Accounts } = await backend().readMany(["Accounts"]);
     const row = Accounts.rows.find((r) => str(r.id) === id);
     if (!row) throw new UserError("アカウントが見つかりません。");
+    if (str(row.source) === SSO) throw new UserError("協会アカウント（SSO）はパスワードを使いません。協会システムからログインしてください。");
     const now = nowString();
     await backend().updateCells("Accounts", row._row, { password: hashed, status: TEMP, updatedAt: now });
     return { account: { ...toAccount(row), pending: true, updatedAt: now }, tempPassword: pw };
