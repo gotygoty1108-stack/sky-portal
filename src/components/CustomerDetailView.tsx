@@ -363,6 +363,7 @@ export function CustomerDetailView({
                       <div className="flex items-center gap-2 mb-2 flex-wrap">
                         <Badge type={contract.status === "confirmed" ? "success" : "warning"}>{contract.status === "confirmed" ? "契約確定" : "下書き"}</Badge>
                         <span className="font-bold text-slate-800 break-all">{contract.title}</span>
+                        {contract.parentFlightPlanId && <span className="text-xs text-slate-500">協会の飛行計画ID：{contract.parentFlightPlanId}</span>}
                       </div>
                       <div className="flex justify-between items-end mt-2">
                         <span className="text-xs text-slate-400 font-mono flex items-center gap-1">

@@ -48,6 +48,12 @@ export function ContractView({
   const [workDate, setWorkDate] = useState(d?.workDate ?? source?.data.workDate ?? "");
   const [workPlace, setWorkPlace] = useState(d?.workPlace ?? source?.data.location ?? "");
   const [deliverables, setDeliverables] = useState(d?.deliverables || "");
+  const [reserveDate, setReserveDate] = useState(d?.reserveDate || "");
+  const [latitude, setLatitude] = useState(d?.latitude || "");
+  const [longitude, setLongitude] = useState(d?.longitude || "");
+  const [aircraft, setAircraft] = useState(d?.aircraft || "");
+  const [training7h, setTraining7h] = useState(d?.training7h === true);
+  const [minSkillRank, setMinSkillRank] = useState(d?.minSkillRank || "");
   const [terms, setTerms] = useState(d?.terms || config.contractTerms);
   const [notes, setNotes] = useState(d?.notes || "");
   const [saving, setSaving] = useState<"draft" | "confirm" | null>(null);
@@ -55,7 +61,7 @@ export function ContractView({
   const estimateId = initial?.estimateId || source?.id || "";
   const locked = readOnly || confirmed;
 
-  const data: ContractData = { lines, paymentDue, paymentMethod, workDate, workPlace, deliverables, terms, notes };
+  const data: ContractData = { lines, paymentDue, paymentMethod, workDate, workPlace, deliverables, terms, notes, reserveDate, latitude, longitude, aircraft, training7h, minSkillRank };
 
   const save = async (confirmIt: boolean) => {
     if (confirmIt) {
@@ -89,6 +95,7 @@ export function ContractView({
       {confirmed && (
         <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-sm text-emerald-800 flex items-center gap-2">
           <Lock className="w-4 h-4" /> この契約は {contract?.confirmedAt} に確定済みです。内容は変更できません。
+          {contract?.parentFlightPlanId && <span className="ml-2">協会の飛行計画ID：{contract.parentFlightPlanId}</span>}
         </div>
       )}
 
@@ -141,6 +148,27 @@ export function ContractView({
               </Field>
               <Field label="作業場所">
                 <input className={inputClass} value={workPlace} onChange={(e) => setWorkPlace(e.target.value)} disabled={locked} />
+              </Field>
+              <Field label="予備日">
+                <input className={inputClass} value={reserveDate} onChange={(e) => setReserveDate(e.target.value)} placeholder="例: 2026-12-20" disabled={locked} />
+              </Field>
+              <Field label="現場の座標（緯度・経度）">
+                <div className="flex gap-2">
+                  <input className={inputClass} value={latitude} onChange={(e) => setLatitude(e.target.value)} placeholder="35.6812" inputMode="decimal" disabled={locked} />
+                  <input className={inputClass} value={longitude} onChange={(e) => setLongitude(e.target.value)} placeholder="139.7671" inputMode="decimal" disabled={locked} />
+                </div>
+              </Field>
+              <Field label="使用機体">
+                <input className={inputClass} value={aircraft} onChange={(e) => setAircraft(e.target.value)} placeholder="例: DJI Mavic 3 Enterprise" disabled={locked} />
+              </Field>
+              <Field label="操縦士の最低スキルランク">
+                <input className={inputClass} value={minSkillRank} onChange={(e) => setMinSkillRank(e.target.value)} placeholder="例: RANK_2_PLUS" disabled={locked} />
+              </Field>
+              <Field label="7時間研修" className="md:col-span-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={training7h} onChange={(e) => setTraining7h(e.target.checked)} disabled={locked} />
+                  修了者が必要
+                </label>
               </Field>
               <Field label="成果物・納品方法" className="md:col-span-2">
                 <textarea className={textareaClass} value={deliverables} onChange={(e) => setDeliverables(e.target.value)} placeholder="例: 写真データ（JPEG）50枚、動画（MP4）1本をオンラインで納品" disabled={locked} />

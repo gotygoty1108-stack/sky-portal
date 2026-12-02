@@ -16,6 +16,8 @@ import {
   type User,
 } from "@/lib/types";
 import { byNewest } from "@/lib/format";
+import { auditWebhook } from "./integration";
+import { sendConfirmedWebhook } from "./parent-webhook";
 import {
   adjustRange,
   currentTier,
@@ -101,12 +103,15 @@ function toCustomerBase(r: Row): CustomerBase {
     createdAt: str(r.createdAt),
     updatedAt: str(r.updatedAt),
     team: str(r.team),
+    owner: str(r.owner),
   };
 }
 
 const isAdmin = (user: User) => user.role === ROLE_ADMIN;
 // Sales accounts only see customers of their own team; admins see everything.
-const canAccess = (r: Row, user: User) => isAdmin(user) || str(r.team).trim() === user.team;
+// Sales who signed in through the parent system only see the customers they registered.
+const canAccess = (r: Row, user: User) =>
+  isAdmin(user) || (str(r.team).trim() === user.team && (!user.sso || str(r.owner) === user.id));
 
 function parseDetails(v: Cell | undefined): EstimateDetail[] {
   try {
@@ -180,6 +185,7 @@ function toContract(r: Row): Contract {
     createdAt: str(r.createdAt),
     updatedAt: str(r.updatedAt),
     confirmedAt: str(r.confirmedAt),
+    parentFlightPlanId: str(r.parentFlightPlanId),
   };
 }
 
@@ -267,6 +273,7 @@ export async function saveCustomer(input: Record<string, unknown>, user: User): 
         id: `C-${String(maxNo + 1).padStart(3, "0")}`,
         ...fields,
         team: chooseTeam ? requested : user.team,
+        owner: user.id,
         createdAt: now,
         updatedAt: now,
       };
@@ -402,6 +409,7 @@ function cleanConfig(input: Record<string, unknown>): EstimateConfig {
         group: GROUPS.includes(i.group as PriceGroup) ? (i.group as PriceGroup) : "option",
         plan: cleanId(i.plan),
         tierPrices: cleanTierPrices(i.tierPrices),
+        cost: Math.round(cleanNum(i.cost, 0, 100_000_000)),
         ...(SORT_GROUPS.includes(i.sortGroup as SortGroup) ? { sortGroup: i.sortGroup as SortGroup } : {}),
       }))
       .filter((i) => i.id && i.name),
@@ -495,8 +503,33 @@ function cleanCategory(v: unknown): number {
   return Number.isFinite(n) ? Math.min(3, Math.max(0, n)) : 0;
 }
 
+/** Price range for a sales user: their own limits from the parent system, else the shared setting. */
+export function salesLimits(config: EstimateConfig, user: User) {
+  return user.limits ? { down: user.limits.discountPct, up: user.limits.markupPct } : { down: config.salesDiscountPct, up: config.salesMarkupPct };
+}
+
+/** Config as seen by the user: sales never get costs, and see their own price range. */
+export function configFor(config: EstimateConfig, user: User): EstimateConfig {
+  if (isAdmin(user)) return config;
+  const { down, up } = salesLimits(config, user);
+  return {
+    ...config,
+    salesDiscountPct: down,
+    salesMarkupPct: up,
+    priceItems: config.priceItems.map((i) => {
+      const { cost: _cost, ...rest } = i;
+      void _cost;
+      return rest;
+    }),
+  };
+}
+
+// Discounts within this many percentage points of the sales limit are reported to the parent system.
+const NEAR_LIMIT_PT = 2;
+
 // Sales accounts may only move catalog prices within the configured range.
-function applyPriceRules(lines: Line[], config: EstimateConfig, user: User): Line[] {
+function applyPriceRules(lines: Line[], config: EstimateConfig, user: User, nearLimit: string[] = []): Line[] {
+  const { down, up } = salesLimits(config, user);
   const catalog = new Map(config.priceItems.map((i) => [i.id, i]));
   return lines.map((l) => {
     const item = l.itemId ? catalog.get(l.itemId) : undefined;
@@ -509,7 +542,8 @@ function applyPriceRules(lines: Line[], config: EstimateConfig, user: User): Lin
     const price = item.unitPrice;
     const line = { ...l, basePrice: price };
     if (!isAdmin(user)) {
-      const [min, max] = adjustRange(price, config.salesDiscountPct, config.salesMarkupPct);
+      const [min, max] = adjustRange(price, down, up);
+      if (price > 0 && down > 0 && line.unitPrice < price && line.unitPrice <= Math.ceil(price * (1 - (down - NEAR_LIMIT_PT) / 100))) nearLimit.push(item.name);
       if (line.unitPrice < min || line.unitPrice > max) {
         throw new UserError(`「${item.name}」の単価は ${min.toLocaleString()}〜${max.toLocaleString()} 円の範囲で設定してください。`);
       }
@@ -545,10 +579,17 @@ export async function saveEstimate(input: Record<string, unknown>, user: User): 
   });
   const tier = type === "仮見積" ? currentTier(config, validAnswerPrefix(config, answers)) : cleanId(raw.tier);
   const cleaned = cleanLines(raw.lines);
+  const nearLimit: string[] = [];
   // 仮見積: the tier discount is always recalculated; 本見積 keeps the admin's lines as entered.
-  const lines = type === "仮見積" ? sortLines(withTierDiscount(applyPriceRules(cleaned.filter((l) => !l.auto), config, user), config, tier), config) : applyPriceRules(cleaned, config, user);
+  const lines = type === "仮見積" ? sortLines(withTierDiscount(applyPriceRules(cleaned.filter((l) => !l.auto), config, user, nearLimit), config, tier), config) : applyPriceRules(cleaned, config, user);
   if (lines.length === 0) throw new UserError("見積項目を1つ以上入力してください。");
   const verdict: Verdict = type === "仮見積" ? worstVerdict(answers) : VERDICTS.includes(raw.verdict as Verdict) ? (raw.verdict as Verdict) : "ok";
+  if (type === "仮見積" && verdict === "ng") {
+    auditWebhook(user, "ng_lock", "customer", cleanText(input.customerId, 50) || id, {
+      reason: "飛行不可の条件が含まれるため仮見積を作成できません",
+      answers: answers.filter((a) => a.verdict === "ng").map((a) => `${a.question}：${a.answer}`),
+    });
+  }
   if (type === "仮見積" && verdict === "ng") throw new UserError("飛行不可の条件が含まれるため、仮見積を作成できません。");
   const data: EstimateData = {
     answers,
@@ -567,7 +608,7 @@ export async function saveEstimate(input: Record<string, unknown>, user: User): 
   if (amount < 0) throw new UserError("合計金額がマイナスになっています。");
   const now = nowString();
 
-  return withLock(async () => {
+  const saved = await withLock(async () => {
     if (id) {
       const { Estimates } = await backend().readMany(["Estimates"]);
       const row = Estimates.rows.find((r) => str(r.id) === id);
@@ -598,6 +639,10 @@ export async function saveEstimate(input: Record<string, unknown>, user: User): 
     await refreshCustomerStatus(customerId);
     return estimate;
   });
+  if (nearLimit.length) {
+    auditWebhook(user, "discount_near_limit", "estimate", saved.id, { items: nearLimit, discount_limit_pct: -salesLimits(config, user).down, amount: saved.amount });
+  }
+  return saved;
 }
 
 function cleanContractData(raw: Record<string, unknown>): ContractData {
@@ -610,7 +655,21 @@ function cleanContractData(raw: Record<string, unknown>): ContractData {
     deliverables: cleanText(raw.deliverables, 1000),
     terms: cleanText(raw.terms, 10000),
     notes: cleanText(raw.notes, 3000),
+    reserveDate: cleanText(raw.reserveDate, 100),
+    latitude: /^-?\d{1,3}(\.\d+)?$/.test(cleanText(raw.latitude, 20)) ? cleanText(raw.latitude, 20) : "",
+    longitude: /^-?\d{1,3}(\.\d+)?$/.test(cleanText(raw.longitude, 20)) ? cleanText(raw.longitude, 20) : "",
+    aircraft: cleanText(raw.aircraft, 300),
+    training7h: raw.training7h === true,
+    minSkillRank: cleanText(raw.minSkillRank, 30),
   };
+}
+
+export async function setParentFlightPlanId(contractId: string, planId: string) {
+  await withLock(async () => {
+    const { Contracts } = await backend().readMany(["Contracts"]);
+    const row = Contracts.rows.find((r) => str(r.id) === contractId);
+    if (row) await backend().updateCells("Contracts", row._row, { parentFlightPlanId: planId.slice(0, 100) });
+  });
 }
 
 export async function saveContract(input: Record<string, unknown>, user: User): Promise<Contract> {
@@ -660,10 +719,12 @@ export async function saveContract(input: Record<string, unknown>, user: User): 
         createdAt: now,
         updatedAt: now,
         confirmedAt: confirm ? now : "",
+        parentFlightPlanId: "",
       };
       await backend().append("Contracts", { ...contract, data: JSON.stringify(data) });
     }
     await refreshCustomerStatus(contract.customerId);
+    if (confirm) sendConfirmedWebhook(contract, user);
     return contract;
   });
 }
