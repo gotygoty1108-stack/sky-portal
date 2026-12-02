@@ -7,5 +7,5 @@ export const dynamic = "force-dynamic";
 export function GET(req: Request) {
   const { url } = integrationConfig();
   if (!url) return NextResponse.redirect(new URL("/", req.url));
-  return NextResponse.redirect(`${url}/integrations/sky-portal/authorize`);
+  return NextResponse.redirect(`${url}/api/integrations/sky-portal/authorize`);
 }
