@@ -40,8 +40,9 @@ function toUser(a: Account, r?: Row): User {
   return {
     id: a.id,
     name: a.name,
-    role: a.role,
+    role: r && str(r.source) === SSO ? ROLE_SALES : a.role,
     team: a.team,
+    ...(r && str(r.source) === SSO && isLead(str(r.permissions)) ? { lead: true } : {}),
     ...(a.pending ? { mustSetPassword: true } : {}),
     ...(r && str(r.source) === SSO ? { sso: true } : {}),
     ...(limits ? { limits } : {}),
@@ -49,6 +50,14 @@ function toUser(a: Account, r?: Row): User {
 }
 
 const SSO = "sso";
+
+function isLead(json: string): boolean {
+  try {
+    return JSON.parse(json)?.sky_lead === true;
+  } catch {
+    return false;
+  }
+}
 
 function parseLimits(json: string): UserLimits | null {
   try {
@@ -82,7 +91,8 @@ export async function ssoLogin(p: SsoProfile, teamName: string): Promise<LoginRe
   const id = String(p.user.user_id || "").trim().slice(0, 50);
   if (!/^[A-Za-z0-9_-]{2,50}$/.test(id)) throw new UserError("親システムの会員IDが正しくありません。");
   const name = String(p.user.name || p.user.nickname || id).trim().slice(0, 50);
-  const role = p.role === "admin" ? ROLE_ADMIN : ROLE_SALES;
+  // Association members never get portal admin rights; the Owner ("admin") becomes the team lead.
+  const role = ROLE_SALES;
   const values = {
     name,
     team: teamName,
@@ -90,7 +100,7 @@ export async function ssoLogin(p: SsoProfile, teamName: string): Promise<LoginRe
     email: String(p.user.email || "").slice(0, 200),
     nickname: String(p.user.nickname || "").slice(0, 50),
     source: SSO,
-    permissions: JSON.stringify(p.permissions || {}).slice(0, 2000),
+    permissions: JSON.stringify({ ...(p.permissions || {}), sky_lead: p.role === "admin" }).slice(0, 2000),
   };
   const unusable = await hash(tempPassword() + tempPassword());
   return withLock(async () => {

@@ -4,6 +4,8 @@ import {
   computeStatus,
   ESTIMATE_TYPES,
   ROLE_ADMIN,
+  canApprove,
+  canDoContracts,
   type Contract,
   type ContractStatus,
   type Customer,
@@ -19,6 +21,8 @@ import { byNewest } from "@/lib/format";
 import { auditWebhook } from "./integration";
 import { sendConfirmedWebhook } from "./parent-webhook";
 import {
+  needsApproval,
+  type Approval,
   adjustRange,
   currentTier,
   validAnswerPrefix,
@@ -111,7 +115,60 @@ const isAdmin = (user: User) => user.role === ROLE_ADMIN;
 // Sales accounts only see customers of their own team; admins see everything.
 // Sales who signed in through the parent system only see the customers they registered.
 const canAccess = (r: Row, user: User) =>
-  isAdmin(user) || (str(r.team).trim() === user.team && (!user.sso || str(r.owner) === user.id));
+  isAdmin(user) || (str(r.team).trim() === user.team && (!user.sso || user.lead || str(r.owner) === user.id));
+
+function nextApproval(prev: Approval | undefined, risks: string[]): Approval | undefined {
+  if (risks.length === 0) return undefined;
+  const same = !!prev && prev.risks.length === risks.length && prev.risks.every((r, i) => r === risks[i]);
+  return same && prev ? prev : { status: "locked", risks };
+}
+
+// Association members may only build on a 仮見積 that needs no approval or has been approved by the Owner.
+async function assertApproved(estimateId: string, user: User): Promise<Estimate> {
+  const { Estimates } = await backend().readMany(["Estimates"]);
+  const byId = (id: string) => Estimates.rows.find((r) => str(r.id) === id);
+  const row = byId(estimateId);
+  if (!row) throw new UserError("元になる見積が見つかりません。");
+  const est = toEstimate(row);
+  const prov = est.type === "仮見積" ? est : est.sourceId && byId(est.sourceId) ? toEstimate(byId(est.sourceId)!) : null;
+  if (isAdmin(user)) return est;
+  if (!prov || prov.type !== "仮見積") throw new UserError("協会会員の本見積・契約は、仮見積から順に作成してください。");
+  const a = prov.data?.approval;
+  if (a && a.status !== "approved") throw new UserError("リスクの高い飛行のため、Ownerの承認が必要です。仮見積から承認を申請してください。");
+  return est;
+}
+
+/** request: association member asks the Owner; approve / reject: association Owner only. */
+export async function reviewApproval(input: Record<string, unknown>, user: User): Promise<Estimate> {
+  const id = cleanText(input.estimateId, 50);
+  const action = cleanText(input.action, 10);
+  const reason = cleanText(input.reason, 500);
+  if (action !== "request" && !canApprove(user)) throw new UserError("承認は協会のOwnerのみ可能です。");
+  if (action === "reject" && !reason) throw new UserError("差し戻しの理由を入力してください。");
+  const saved = await withLock(async () => {
+    const { Estimates } = await backend().readMany(["Estimates"]);
+    const row = Estimates.rows.find((r) => str(r.id) === id);
+    if (!row) throw new UserError("対象の見積が見つかりません。");
+    const est = toEstimate(row);
+    await loadCustomerRow(est.customerId, user);
+    const a = est.data?.approval;
+    if (!a) throw new UserError("この見積は承認の必要がありません。");
+    const now = nowString();
+    let next: Approval;
+    if (action === "request") {
+      if (a.status !== "locked" && a.status !== "rejected") throw new UserError("すでに申請済みか、承認済みです。");
+      next = { status: "requested", risks: a.risks, requestedBy: user.name, requestedAt: now };
+    } else if (action === "approve" || action === "reject") {
+      if (a.status !== "requested") throw new UserError("承認待ちの見積ではありません。");
+      next = { ...a, status: action === "approve" ? "approved" : "rejected", reviewedBy: user.name, reviewedAt: now, reason };
+    } else throw new UserError("操作が正しくありません。");
+    const data = { ...est.data, approval: next };
+    await backend().updateCells("Estimates", row._row, { data: JSON.stringify(data), updatedAt: now });
+    return { ...est, data, updatedAt: now };
+  });
+  if (action !== "request") auditWebhook(user, `special_approval_${action}`, "estimate", id, { risks: saved.data.approval?.risks, reason });
+  return saved;
+}
 
 function parseDetails(v: Cell | undefined): EstimateDetail[] {
   try {
@@ -318,6 +375,7 @@ export async function saveRecord(input: Record<string, unknown>, user: User): Pr
   const id = cleanText(input.id, 50);
   const title = cleanText(input.title);
   const content = cleanText(input.content, 10000);
+  if (!canDoContracts(user)) throw new UserError("業務記録の作成・編集は管理者または協会会員のみ可能です。");
   if (!title) throw new UserError("件名を入力してください。");
   const flights = cleanFlights(input.flights);
   const date = cleanDate(input.date);
@@ -567,7 +625,7 @@ export async function saveEstimate(input: Record<string, unknown>, user: User): 
   const id = cleanText(input.id, 50);
   const type = cleanText(input.type, 10);
   if (!(ESTIMATE_TYPES as readonly string[]).includes(type)) throw new UserError("見積の種類が正しくありません。");
-  if (type === "本見積" && !isAdmin(user)) throw new UserError("本見積の作成・編集は管理者のみ可能です。");
+  if (type === "本見積" && !canDoContracts(user)) throw new UserError("本見積の作成・編集は管理者または協会会員のみ可能です。");
   const title = cleanText(input.title) || (type === "仮見積" ? "ドローン業務 仮見積書" : "ドローン業務 御見積書");
   const raw = (input.data && typeof input.data === "object" ? input.data : {}) as Record<string, unknown>;
   const config = await getSettings();
@@ -577,6 +635,9 @@ export async function saveEstimate(input: Record<string, unknown>, user: User): 
     const opt = config.questions.find((q) => q.id === a.questionId)?.options.find((o) => o.id === a.optionId);
     return opt ? { ...a, verdict: opt.verdict, flightCategory: opt.flightCategory } : a;
   });
+  const risks = type === "仮見積"
+    ? answers.filter((a) => { const o = config.questions.find((q) => q.id === a.questionId)?.options.find((x) => x.id === a.optionId); return !!o && needsApproval(o); }).map((a) => `${a.question}：${a.answer}`)
+    : [];
   const tier = type === "仮見積" ? currentTier(config, validAnswerPrefix(config, answers)) : cleanId(raw.tier);
   const cleaned = cleanLines(raw.lines);
   const nearLimit: string[] = [];
@@ -616,12 +677,19 @@ export async function saveEstimate(input: Record<string, unknown>, user: User): 
       const current = toEstimate(row);
       await loadCustomerRow(current.customerId, user);
       if (current.type !== type) throw new UserError("見積の種類は変更できません。");
+      if (type === "本見積" && !isAdmin(user)) await assertApproved(current.id, user);
+      data.approval = nextApproval(current.data?.approval, risks);
       const date = cleanDate(input.date);
       await backend().updateCells("Estimates", row._row, { date, title, amount, details: JSON.stringify(toDetails(lines)), data: JSON.stringify(data), updatedAt: now });
       return { ...current, date, title, amount, details: toDetails(lines), data, updatedAt: now };
     }
     const customerId = cleanText(input.customerId, 50);
     await loadCustomerRow(customerId, user);
+    if (type === "本見積" && !isAdmin(user)) {
+      const src = await assertApproved(cleanText(input.sourceId, 50), user);
+      if (src.customerId !== customerId) throw new UserError("元の仮見積が別の顧客のものです。");
+    }
+    data.approval = nextApproval(undefined, risks);
     const estimate: Estimate = {
       id: newId("E"),
       customerId,
@@ -675,9 +743,10 @@ export async function setParentFlightPlanId(contractId: string, planId: string) 
 export async function saveContract(input: Record<string, unknown>, user: User): Promise<Contract> {
   const id = cleanText(input.id, 50);
   const title = cleanText(input.title) || "ドローン業務委託契約書";
-  const data = cleanContractData((input.data && typeof input.data === "object" ? input.data : {}) as Record<string, unknown>);
+  if (!canDoContracts(user)) throw new UserError("契約の作成・編集は管理者または協会会員のみ可能です。");
+  let data = cleanContractData((input.data && typeof input.data === "object" ? input.data : {}) as Record<string, unknown>);
   if (data.lines.length === 0) throw new UserError("契約項目がありません。");
-  const amount = sumLines(data.lines);
+  let amount = sumLines(data.lines);
   if (amount < 0) throw new UserError("契約金額がマイナスになっています。");
   const confirm = input.confirm === true;
   if (confirm && !data.paymentDue) throw new UserError("入金期日を入力してください。");
@@ -694,6 +763,12 @@ export async function saveContract(input: Record<string, unknown>, user: User): 
       const current = toContract(row);
       await loadCustomerRow(current.customerId, user);
       if (current.status === "confirmed") throw new UserError("確定済みの契約は編集できません。");
+      if (!isAdmin(user)) {
+        // Association members contract exactly the approved 本見積 amounts.
+        const est = await assertApproved(current.estimateId, user);
+        data = { ...data, lines: est.data.lines };
+        amount = sumLines(data.lines);
+      }
       contract = { ...current, date, title, amount, data, status, updatedAt: now, confirmedAt: confirm ? now : "" };
       await backend().updateCells("Contracts", row._row, {
         date,
@@ -707,6 +782,12 @@ export async function saveContract(input: Record<string, unknown>, user: User): 
     } else {
       const customerId = cleanText(input.customerId, 50);
       await loadCustomerRow(customerId, user);
+      if (!isAdmin(user)) {
+        const est = await assertApproved(cleanText(input.estimateId, 50), user);
+        if (est.type !== "本見積" || est.customerId !== customerId) throw new UserError("協会会員の契約は、この顧客の本見積から作成してください。");
+        data = { ...data, lines: est.data.lines };
+        amount = sumLines(data.lines);
+      }
       contract = {
         id: newId("K"),
         customerId,
