@@ -4,10 +4,11 @@ import { ArrowLeft, Calculator, Calendar, Eye, FileCheck, FileText, Info, Mail, 
 import { useState, type ReactNode } from "react";
 import { formatDate, yen } from "@/lib/format";
 import { withTax, type ContractData, type EstimateConfig } from "@/lib/estimate";
-import { formatMinutes, ROLE_ADMIN, type Contract, type Customer, type Estimate, type User } from "@/lib/types";
+import { canApprove, canDoContracts, formatMinutes, ROLE_ADMIN, type Contract, type Customer, type Estimate, type User } from "@/lib/types";
 import { CategoryBadge, DocumentPreview, VerdictBadge, type PrintDoc } from "./estimate-ui";
 import { Badge, Button, Card, statusBadgeType } from "./ui";
 import { DeleteDialog, type DeleteTarget } from "./DeleteDialog";
+import { api } from "@/lib/api";
 
 type Tab = "info" | "records" | "documents";
 const TABS: { key: Tab; label: string }[] = [
@@ -110,6 +111,7 @@ export function CustomerDetailView({
   onOpenFinal,
   onOpenContract,
   onDeleted,
+  onRefresh,
 }: {
   user: User;
   customer: Customer;
@@ -122,11 +124,14 @@ export function CustomerDetailView({
   onOpenFinal: (target: { id?: string; sourceId?: string }) => void;
   onOpenContract: (target: { id?: string; sourceId?: string }) => void;
   onDeleted: (target: DeleteTarget) => void;
+  onRefresh: () => Promise<void> | void;
 }) {
   const [activeTab, setActiveTab] = useState<Tab>("info");
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
   const [printing, setPrinting] = useState<PrintDoc | null>(null);
   const isAdmin = user.role === ROLE_ADMIN;
+  const canDocs = canDoContracts(user);
+  const locked = (est: Estimate) => !isAdmin && !!est.data?.approval && est.data.approval.status !== "approved";
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
@@ -213,7 +218,7 @@ export function CustomerDetailView({
 
         {activeTab === "records" && (
           <div className="space-y-4">
-            {isAdmin && (
+            {canDocs && (
               <div className="flex flex-wrap justify-end items-center gap-3">
                 {customer.contracts.some((k) => k.status === "confirmed") && (
                   <span className="text-xs text-slate-500">確定済み契約の「業務記録を作成」から、契約内容を入れた状態で作成できます。</span>
@@ -268,14 +273,14 @@ export function CustomerDetailView({
                       </table>
                     </div>
                   )}
-                  {isAdmin && (
+                  {canDocs && (
                     <div className="flex gap-4 mt-3 pt-3 border-t border-slate-100">
                       <SmallAction disabled={readOnly} onClick={() => onOpenRecord({ id: record.id })}>
                         <Pencil className="w-3.5 h-3.5" /> 編集・飛行記録の追加
                       </SmallAction>
-                      <SmallAction disabled={readOnly} onClick={() => setDeleting({ kind: "record", id: record.id, label: record.title || record.id })} color="text-red-600">
+                      {isAdmin && <SmallAction disabled={readOnly} onClick={() => setDeleting({ kind: "record", id: record.id, label: record.title || record.id })} color="text-red-600">
                         <Trash2 className="w-3.5 h-3.5" /> 削除
-                      </SmallAction>
+                      </SmallAction>}
                       {record.contractId && <span className="text-[11px] text-slate-400">元の契約：{record.contractId}</span>}
                     </div>
                   )}
@@ -314,7 +319,7 @@ export function CustomerDetailView({
                           <SmallAction onClick={() => setPrinting(estimateDoc(est))}>
                             <Eye className="w-3.5 h-3.5" /> {est.type === "本見積" ? "見積書" : "お客様用"}表示・印刷
                           </SmallAction>
-                          {(est.type !== "本見積" || isAdmin) && (
+                          {(est.type !== "本見積" || canDocs) && (
                             <SmallAction
                               disabled={readOnly}
                               onClick={() => (est.type === "本見積" ? onOpenFinal({ id: est.id }) : onOpenProvisional(est.id))}
@@ -322,12 +327,13 @@ export function CustomerDetailView({
                               <Pencil className="w-3.5 h-3.5" /> 編集
                             </SmallAction>
                           )}
-                          {isAdmin && est.type === "仮見積" && (
-                            <SmallAction disabled={readOnly} onClick={() => onOpenFinal({ sourceId: est.id })} color="text-indigo-600">
+                          {est.type === "仮見積" && est.data?.approval && <ApprovalBar est={est} user={user} readOnly={readOnly} onDone={onRefresh} />}
+                          {canDocs && est.type === "仮見積" && (
+                            <SmallAction disabled={readOnly || locked(est)} onClick={() => onOpenFinal({ sourceId: est.id })} color="text-indigo-600">
                               <FileText className="w-3.5 h-3.5" /> この仮見積から本見積を作成
                             </SmallAction>
                           )}
-                          {isAdmin && est.type === "本見積" && (
+                          {canDocs && est.type === "本見積" && (
                             <SmallAction disabled={readOnly} onClick={() => onOpenContract({ sourceId: est.id })} color="text-emerald-600">
                               <FileCheck className="w-3.5 h-3.5" /> この本見積で契約を作成
                             </SmallAction>
@@ -380,12 +386,12 @@ export function CustomerDetailView({
                         <SmallAction onClick={() => setPrinting(contractDoc(contract))} color="text-emerald-700">
                           <Eye className="w-3.5 h-3.5" /> 契約書を表示・印刷
                         </SmallAction>
-                        {isAdmin && contract.status === "confirmed" && (
+                        {canDocs && contract.status === "confirmed" && (
                           <SmallAction disabled={readOnly} onClick={() => onOpenRecord({ sourceId: contract.id })} color="text-blue-600">
                             <Plus className="w-3.5 h-3.5" /> 業務記録を作成
                           </SmallAction>
                         )}
-                        {isAdmin && (
+                        {canDocs && (
                           <SmallAction onClick={() => onOpenContract({ id: contract.id })} color="text-emerald-700" disabled={readOnly && contract.status !== "confirmed"}>
                             <Pencil className="w-3.5 h-3.5" /> {contract.status === "confirmed" ? "詳細" : "編集・契約確定"}
                           </SmallAction>
@@ -416,6 +422,52 @@ export function CustomerDetailView({
         />
       )}
       {printing && <DocumentPreview doc={printing} customer={customer} config={config} onClose={() => setPrinting(null)} />}
+    </div>
+  );
+}
+
+const APPROVAL_LABEL = { locked: "Owner承認が必要", requested: "承認待ち", approved: "承認済み", rejected: "差し戻し" } as const;
+
+function ApprovalBar({ est, user, readOnly, onDone }: { est: Estimate; user: User; readOnly: boolean; onDone: () => Promise<void> | void }) {
+  const a = est.data.approval!;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = async (action: "request" | "approve" | "reject") => {
+    let reason = "";
+    if (action === "reject") {
+      reason = window.prompt("差し戻しの理由を入力してください") || "";
+      if (!reason.trim()) return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/approvals", { body: { estimateId: est.id, action, reason, requestedAt: a.requestedAt || "" } });
+      await onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const owner = canApprove(user);
+  return (
+    <div className="w-full rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900 space-y-1">
+      <div className="font-bold">{APPROVAL_LABEL[a.status]}{a.requestedBy && a.status === "requested" ? `（申請：${a.requestedBy}）` : ""}</div>
+      <div>対象：{a.risks.join(" / ")}</div>
+      {a.status === "rejected" && a.reason && <div>理由：{a.reason}</div>}
+      {a.status === "approved" && a.reviewedBy && <div>承認：{a.reviewedBy}（{a.reviewedAt}）</div>}
+      <div className="flex gap-3">
+        {!owner && user.sso && (a.status === "locked" || a.status === "rejected") && (
+          <button className="font-bold text-blue-700 disabled:opacity-50" disabled={busy || readOnly} onClick={() => run("request")}>承認を申請</button>
+        )}
+        {owner && a.status === "requested" && (
+          <>
+            <button className="font-bold text-emerald-700 disabled:opacity-50" disabled={busy || readOnly} onClick={() => run("approve")}>承認する</button>
+            <button className="font-bold text-red-700 disabled:opacity-50" disabled={busy || readOnly} onClick={() => run("reject")}>差し戻す</button>
+          </>
+        )}
+      </div>
+      {error && <div className="text-red-700">{error}</div>}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { byNewest } from "@/lib/format";
 import {
   ROLE_ADMIN,
+  canDoContracts,
   computeStatus,
   type Contract,
   type Customer,
@@ -381,6 +382,7 @@ export default function DronePortal() {
         {view === "dashboard" && (
           <DashboardView
             user={user}
+            onOpenCustomerId={(id) => navigateTo("detail", id)}
             customers={customers}
             readOnly={readOnly}
             onSelectCustomer={(c) => navigateTo("detail", c.id)}
@@ -404,6 +406,7 @@ export default function DronePortal() {
               if (t.kind === "customer") navigateTo("dashboard", null);
               await handleRefresh();
             }}
+            onRefresh={handleRefresh}
           />
         )}
 
@@ -420,8 +423,9 @@ export default function DronePortal() {
           />
         )}
 
-        {view === "final" && selected && isAdmin && (
+        {view === "final" && selected && canDoContracts(user) && (
           <FinalEstimateView
+            salesMode={!isAdmin}
             key={nav.docId || nav.sourceId || "new"}
             customer={selected}
             config={config}
@@ -433,7 +437,7 @@ export default function DronePortal() {
           />
         )}
 
-        {view === "contract" && selected && isAdmin && (
+        {view === "contract" && selected && canDoContracts(user) && (
           <ContractView
             key={nav.docId || nav.sourceId || "new"}
             customer={selected}
@@ -446,7 +450,7 @@ export default function DronePortal() {
           />
         )}
 
-        {view === "record" && selected && isAdmin && (
+        {view === "record" && selected && canDoContracts(user) && (
           <RecordView
             key={nav.docId || nav.sourceId || "new"}
             customer={selected}

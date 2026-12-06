@@ -3,7 +3,7 @@
 import { ClipboardList, Eye, FileText, Save, ShieldCheck } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { addDaysInput, todayInput, toInputDate } from "@/lib/format";
-import { CATEGORY_LABEL, maxCategory, sortAnswers, VERDICT_LABEL, type EstimateConfig, type EstimateData, type Line, type Verdict } from "@/lib/estimate";
+import { CATEGORY_LABEL, maxCategory, sortAnswers, withTierDiscount, VERDICT_LABEL, type EstimateConfig, type EstimateData, type Line, type Verdict } from "@/lib/estimate";
 import type { Customer, Estimate } from "@/lib/types";
 import { CategoryBadge, DocumentPreview, LineEditor, PageHeader, Totals, VerdictBadge, textareaClass } from "./estimate-ui";
 import type { EstimatePayload } from "./ProvisionalEstimateView";
@@ -28,7 +28,9 @@ export function FinalEstimateView({
   readOnly,
   onBack,
   onSave,
+  salesMode = false,
 }: {
+  salesMode?: boolean;
   customer: Customer;
   config: EstimateConfig;
   /** Existing 本見積 being edited. */
@@ -56,6 +58,8 @@ export function FinalEstimateView({
   const [savedId, setSavedId] = useState(initial?.id || "");
   const sourceId = initial?.sourceId || source?.id || "";
 
+  // Members' tier discount is recalculated by the server on save; recalculate on edit so the screen matches.
+  const editLines = (next: Line[]) => setLines(salesMode ? withTierDiscount(next, config, base?.tier || "") : next);
   const data: EstimateData = { answers, verdict, flightCategory, planId: base?.planId || "", tier: base?.tier || "", lines, location, workDate, validUntil, memo, judgeMemo };
 
   const handleSave = async () => {
@@ -142,7 +146,7 @@ export function FinalEstimateView({
           </Section>
 
           <Section icon={<ClipboardList className="w-5 h-5" />} title="2. 見積項目（自由に追加・編集・値引きできます）">
-            <LineEditor lines={lines} onChange={setLines} config={config} mode="admin" disabled={readOnly} />
+            <LineEditor lines={lines} onChange={editLines} config={config} mode={salesMode ? "sales" : "admin"} disabled={readOnly} />
           </Section>
 
           <Section icon={<ClipboardList className="w-5 h-5" />} title="3. 見積書の情報">

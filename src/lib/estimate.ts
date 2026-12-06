@@ -28,6 +28,25 @@ export type FlowOption = {
   next: string;
   /** Customer tier id applied when this option is chosen (switches prices and printed terms). */
   tier?: string;
+  /** Owner approval needed before 本見積・契約 (association members). Unset = permit verdict or category Ⅱ+. */
+  requiresApproval?: boolean;
+};
+
+export const needsApproval = (o: Pick<FlowOption, "verdict" | "flightCategory" | "requiresApproval">) =>
+  o.requiresApproval ?? (o.verdict === "permit" || (o.flightCategory || 0) >= 2);
+
+export type ApprovalStatus = "locked" | "requested" | "approved" | "rejected";
+export type Approval = {
+  status: ApprovalStatus;
+  /** Risky answers (question：answer) the approval covers; changing them locks again. */
+  risks: string[];
+  /** questionId:optionId of the risky answers; compared instead of labels so renaming settings keeps approvals. */
+  keys?: string[];
+  requestedBy?: string;
+  requestedAt?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reason?: string;
 };
 
 export type FlowQuestion = {
@@ -182,6 +201,7 @@ export type EstimateData = {
   validUntil?: string;
   memo?: string;
   judgeMemo?: string;
+  approval?: Approval;
 };
 
 export type ContractData = {
