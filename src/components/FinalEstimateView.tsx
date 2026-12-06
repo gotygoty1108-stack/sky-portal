@@ -58,9 +58,9 @@ export function FinalEstimateView({
   const [savedId, setSavedId] = useState(initial?.id || "");
   const sourceId = initial?.sourceId || source?.id || "";
 
-  // Members' tier discount is recalculated by the server; show the same amounts here.
-  const shownLines = salesMode ? sortLines(withTierDiscount(lines, config, base?.tier || ""), config) : lines;
-  const data: EstimateData = { answers, verdict, flightCategory, planId: base?.planId || "", tier: base?.tier || "", lines: shownLines, location, workDate, validUntil, memo, judgeMemo };
+  // Members' tier discount is recalculated by the server on save; recalculate on edit so the screen matches.
+  const editLines = (next: Line[]) => setLines(salesMode ? sortLines(withTierDiscount(next, config, base?.tier || ""), config) : next);
+  const data: EstimateData = { answers, verdict, flightCategory, planId: base?.planId || "", tier: base?.tier || "", lines, location, workDate, validUntil, memo, judgeMemo };
 
   const handleSave = async () => {
     if (verdict === "ng" && !confirm("飛行判定が「飛行不可」のままです。保存しますか？")) return;
@@ -146,7 +146,7 @@ export function FinalEstimateView({
           </Section>
 
           <Section icon={<ClipboardList className="w-5 h-5" />} title="2. 見積項目（自由に追加・編集・値引きできます）">
-            <LineEditor lines={lines} onChange={setLines} config={config} mode={salesMode ? "sales" : "admin"} disabled={readOnly} />
+            <LineEditor lines={lines} onChange={editLines} config={config} mode={salesMode ? "sales" : "admin"} disabled={readOnly} />
           </Section>
 
           <Section icon={<ClipboardList className="w-5 h-5" />} title="3. 見積書の情報">
@@ -183,7 +183,7 @@ export function FinalEstimateView({
                   <CategoryBadge category={flightCategory} />
                 </span>
               </div>
-              <Totals lines={shownLines} taxRate={config.taxRate} />
+              <Totals lines={lines} taxRate={config.taxRate} />
               <Button variant="secondary" className="w-full" icon={Eye} onClick={() => setPreview(true)}>
                 見積書を表示・印刷
               </Button>
