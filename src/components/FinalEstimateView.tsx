@@ -3,7 +3,7 @@
 import { ClipboardList, Eye, FileText, Save, ShieldCheck } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { addDaysInput, todayInput, toInputDate } from "@/lib/format";
-import { CATEGORY_LABEL, maxCategory, sortAnswers, sortLines, withTierDiscount, VERDICT_LABEL, type EstimateConfig, type EstimateData, type Line, type Verdict } from "@/lib/estimate";
+import { CATEGORY_LABEL, maxCategory, sortAnswers, withTierDiscount, VERDICT_LABEL, type EstimateConfig, type EstimateData, type Line, type Verdict } from "@/lib/estimate";
 import type { Customer, Estimate } from "@/lib/types";
 import { CategoryBadge, DocumentPreview, LineEditor, PageHeader, Totals, VerdictBadge, textareaClass } from "./estimate-ui";
 import type { EstimatePayload } from "./ProvisionalEstimateView";
