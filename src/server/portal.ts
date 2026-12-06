@@ -771,7 +771,9 @@ export async function setParentFlightPlanId(contractId: string, planId: string) 
   });
 }
 
-const lineKey = (l: { name: string; unitPrice: number; qty: number }) => [l.name, l.unitPrice, l.qty];
+const lineKey = (l: { name: string; unitPrice: number; qty: number }) => JSON.stringify([l.name, l.unitPrice, l.qty]);
+/** Same items and amounts; order does not matter. */
+const sameLines = (a: Line[], b: Line[]) => JSON.stringify(a.map(lineKey).sort()) === JSON.stringify(b.map(lineKey).sort());
 
 export async function saveContract(input: Record<string, unknown>, user: User): Promise<Contract> {
   const id = cleanText(input.id, 50);
@@ -800,7 +802,7 @@ export async function saveContract(input: Record<string, unknown>, user: User): 
         // Association members contract exactly the approved 本見積 amounts.
         const est = await assertApproved(current.estimateId, user);
         if (est.data.verdict === "ng") throw new UserError("飛行不可と判断した本見積では契約できません。");
-        if (JSON.stringify(data.lines.map(lineKey)) !== JSON.stringify(est.data.lines.map(lineKey))) throw new UserError("元の本見積の内容と契約の明細が違います。本見積から契約を作り直してください。");
+        if (!sameLines(data.lines, est.data.lines)) throw new UserError("元の本見積の内容と契約の明細が違います。本見積から契約を作り直してください。");
       }
       contract = { ...current, date, title, amount, data, status, updatedAt: now, confirmedAt: confirm ? now : "" };
       await backend().updateCells("Contracts", row._row, {
@@ -819,7 +821,7 @@ export async function saveContract(input: Record<string, unknown>, user: User): 
         const est = await assertApproved(cleanText(input.estimateId, 50), user);
         if (est.type !== "本見積" || est.customerId !== customerId) throw new UserError("協会会員の契約は、この顧客の本見積から作成してください。");
         if (est.data.verdict === "ng") throw new UserError("飛行不可と判断した本見積では契約できません。");
-        if (JSON.stringify(data.lines.map(lineKey)) !== JSON.stringify(est.data.lines.map(lineKey))) throw new UserError("元の本見積の内容と契約の明細が違います。本見積から契約を作り直してください。");
+        if (!sameLines(data.lines, est.data.lines)) throw new UserError("元の本見積の内容と契約の明細が違います。本見積から契約を作り直してください。");
       }
       contract = {
         id: newId("K"),
