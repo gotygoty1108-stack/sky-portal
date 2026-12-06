@@ -441,7 +441,7 @@ function ApprovalBar({ est, user, readOnly, onDone }: { est: Estimate; user: Use
     setBusy(true);
     setError("");
     try {
-      await api("/api/approvals", { body: { estimateId: est.id, action, reason } });
+      await api("/api/approvals", { body: { estimateId: est.id, action, reason, requestedAt: a.requestedAt || "" } });
       await onDone();
     } catch (e) {
       setError((e as Error).message);
