@@ -40,6 +40,8 @@ export type Approval = {
   status: ApprovalStatus;
   /** Risky answers (question：answer) the approval covers; changing them locks again. */
   risks: string[];
+  /** questionId:optionId of the risky answers; compared instead of labels so renaming settings keeps approvals. */
+  keys?: string[];
   requestedBy?: string;
   requestedAt?: string;
   reviewedBy?: string;

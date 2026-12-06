@@ -3,7 +3,7 @@
 import { ClipboardList, Eye, FileText, Save, ShieldCheck } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { addDaysInput, todayInput, toInputDate } from "@/lib/format";
-import { CATEGORY_LABEL, maxCategory, sortAnswers, VERDICT_LABEL, type EstimateConfig, type EstimateData, type Line, type Verdict } from "@/lib/estimate";
+import { CATEGORY_LABEL, maxCategory, sortAnswers, sortLines, withTierDiscount, VERDICT_LABEL, type EstimateConfig, type EstimateData, type Line, type Verdict } from "@/lib/estimate";
 import type { Customer, Estimate } from "@/lib/types";
 import { CategoryBadge, DocumentPreview, LineEditor, PageHeader, Totals, VerdictBadge, textareaClass } from "./estimate-ui";
 import type { EstimatePayload } from "./ProvisionalEstimateView";
@@ -58,7 +58,9 @@ export function FinalEstimateView({
   const [savedId, setSavedId] = useState(initial?.id || "");
   const sourceId = initial?.sourceId || source?.id || "";
 
-  const data: EstimateData = { answers, verdict, flightCategory, planId: base?.planId || "", tier: base?.tier || "", lines, location, workDate, validUntil, memo, judgeMemo };
+  // Members' tier discount is recalculated by the server; show the same amounts here.
+  const shownLines = salesMode ? sortLines(withTierDiscount(lines, config, base?.tier || ""), config) : lines;
+  const data: EstimateData = { answers, verdict, flightCategory, planId: base?.planId || "", tier: base?.tier || "", lines: shownLines, location, workDate, validUntil, memo, judgeMemo };
 
   const handleSave = async () => {
     if (verdict === "ng" && !confirm("飛行判定が「飛行不可」のままです。保存しますか？")) return;
@@ -181,7 +183,7 @@ export function FinalEstimateView({
                   <CategoryBadge category={flightCategory} />
                 </span>
               </div>
-              <Totals lines={lines} taxRate={config.taxRate} />
+              <Totals lines={shownLines} taxRate={config.taxRate} />
               <Button variant="secondary" className="w-full" icon={Eye} onClick={() => setPreview(true)}>
                 見積書を表示・印刷
               </Button>
