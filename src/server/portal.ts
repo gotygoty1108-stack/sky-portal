@@ -671,7 +671,7 @@ export async function saveEstimate(input: Record<string, unknown>, user: User): 
   const nearLimit: string[] = [];
   // 仮見積: the tier discount is always recalculated; 本見積 keeps the admin's lines as entered.
   const lines = type === "仮見積" ? sortLines(withTierDiscount(applyPriceRules(cleaned.filter((l) => !l.auto), config, user, nearLimit), config, tier), config)
-    : memberSource ? sortLines(withTierDiscount(applyPriceRules(cleaned.filter((l) => !l.auto), config, user), config, tier), config)
+    : memberSource ? withTierDiscount(applyPriceRules(cleaned.filter((l) => !l.auto), config, user), config, tier)
     : applyPriceRules(cleaned, config, user);
   if (lines.length === 0) throw new UserError("見積項目を1つ以上入力してください。");
   const verdict: Verdict = type === "仮見積" ? worstVerdict(answers) : memberSource ? (raw.verdict === "ng" ? "ng" : memberSource.data.verdict || "ok") : VERDICTS.includes(raw.verdict as Verdict) ? (raw.verdict as Verdict) : "ok";

@@ -59,7 +59,7 @@ export function FinalEstimateView({
   const sourceId = initial?.sourceId || source?.id || "";
 
   // Members' tier discount is recalculated by the server on save; recalculate on edit so the screen matches.
-  const editLines = (next: Line[]) => setLines(salesMode ? sortLines(withTierDiscount(next, config, base?.tier || ""), config) : next);
+  const editLines = (next: Line[]) => setLines(salesMode ? withTierDiscount(next, config, base?.tier || "") : next);
   const data: EstimateData = { answers, verdict, flightCategory, planId: base?.planId || "", tier: base?.tier || "", lines, location, workDate, validUntil, memo, judgeMemo };
 
   const handleSave = async () => {
